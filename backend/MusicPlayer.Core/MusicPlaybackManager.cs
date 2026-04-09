@@ -88,7 +88,7 @@ public sealed class MusicPlaybackManager : IMusicPlaybackManager
     /// <inheritdoc />
     public void Load(string filePath)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         if (string.IsNullOrWhiteSpace(filePath))
         {
@@ -132,7 +132,7 @@ public sealed class MusicPlaybackManager : IMusicPlaybackManager
     /// <inheritdoc />
     public void Play()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         if (_waveOut == null || _audioReader == null)
         {
@@ -148,7 +148,7 @@ public sealed class MusicPlaybackManager : IMusicPlaybackManager
     /// <inheritdoc />
     public void Pause()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         if (_waveOut == null)
         {
@@ -164,7 +164,7 @@ public sealed class MusicPlaybackManager : IMusicPlaybackManager
     /// <inheritdoc />
     public void Stop()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         if (_waveOut == null)
         {
@@ -181,7 +181,7 @@ public sealed class MusicPlaybackManager : IMusicPlaybackManager
     /// <inheritdoc />
     public void Seek(TimeSpan position)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         if (_audioReader == null)
         {
@@ -190,8 +190,10 @@ public sealed class MusicPlaybackManager : IMusicPlaybackManager
         }
 
         var total = _audioReader.TotalTime;
-        if (position < TimeSpan.Zero) position = TimeSpan.Zero;
-        if (position > total) position = total;
+        if (position < TimeSpan.Zero || position > total)
+        {
+            throw new ArgumentOutOfRangeException(nameof(position), $"position must be between 00:00:00 and {total}");
+        }
 
         _audioReader.CurrentTime = position;
         _logger.LogDebug("Seek 到 {Position} / {Total}", position, total);
@@ -218,18 +220,30 @@ public sealed class MusicPlaybackManager : IMusicPlaybackManager
         }
         else if (!_userRequestedStop && _audioReader != null)
         {
-            var remaining = _audioReader.TotalTime - _audioReader.CurrentTime;
-            if (remaining <= TimeSpan.FromMilliseconds(200))
+            try
             {
-                _logger.LogInformation("播放自然结束: {Path}", _currentFilePath);
-                PlaybackCompleted?.Invoke(this, EventArgs.Empty);
+                var remaining = _audioReader.TotalTime - _audioReader.CurrentTime;
+                if (remaining <= TimeSpan.FromMilliseconds(200))
+                {
+                    _logger.LogInformation("播放自然结束: {Path}", _currentFilePath);
+                    PlaybackCompleted?.Invoke(this, EventArgs.Empty);
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                _logger.LogDebug("音频读取器已被释放，无法判断播放是否自然结束");
             }
         }
 
         _userRequestedStop = false;
     }
 
-    private void StopAndCleanup()
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+    }
+
+    private void SafeDisposeWaveOut()
     {
         if (_waveOut != null)
         {
@@ -246,6 +260,11 @@ public sealed class MusicPlaybackManager : IMusicPlaybackManager
 
             _waveOut = null;
         }
+    }
+
+    private void StopAndCleanup()
+    {
+        SafeDisposeWaveOut();
 
         _audioReader?.Dispose();
         _audioReader = null;
